@@ -23,15 +23,46 @@ if [[ ! -x "$WEBSITE/node_modules/.bin/vite" ]]; then
 fi
 
 mkdir -p "$RUN_DIR/evidence"
+echo "run directory: $RUN_DIR" >&2
+# The probe socket is closed before Vite binds. --strictPort makes a port taken
+# in that gap fail the launch instead of moving Vite to another port.
 PORT="$(node -e 'const net=require("net"); const s=net.createServer(); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port); s.close();});')"
 
 vite_pid=""
-cleanup_on_fail() {
-  if [[ -n "$vite_pid" ]]; then
-    kill -- "-$vite_pid" 2>/dev/null || kill "$vite_pid" 2>/dev/null || true
+launch_ok=0
+stop_vite() {
+  if [[ -z "${vite_pid:-}" ]]; then
+    return 0
+  fi
+  local members
+  members="$(ps -o pid= -s "$vite_pid" 2>/dev/null || true)"
+  kill -- "-$vite_pid" 2>/dev/null || true
+  if [[ -n "$members" ]]; then
+    # shellcheck disable=SC2086
+    kill $members 2>/dev/null || true
+  fi
+  local _i
+  for _i in 1 2 3 4 5; do
+    if ! kill -0 "$vite_pid" 2>/dev/null && [[ -z "$(ps -o pid= -s "$vite_pid" 2>/dev/null || true)" ]]; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  kill -9 -- "-$vite_pid" 2>/dev/null || true
+  members="$(ps -o pid= -s "$vite_pid" 2>/dev/null || true)"
+  if [[ -n "$members" ]]; then
+    # shellcheck disable=SC2086
+    kill -9 $members 2>/dev/null || true
   fi
 }
-trap cleanup_on_fail ERR
+on_exit() {
+  local status=$?
+  if [[ "$launch_ok" != 1 ]]; then
+    stop_vite || true
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
 
 vite_pid="$(python3 "$SCRIPT_DIR/lib/spawn-session.py" \
   "$RUN_DIR/vite.log" \
@@ -96,6 +127,6 @@ const report = {
 writeFileSync(process.env.EVIDENCE, JSON.stringify(report, null, 2) + "\n");
 '
 
-trap - ERR
+launch_ok=1
 echo "website ready at http://127.0.0.1:${PORT} pid ${vite_pid}" >&2
 echo "$RUN_DIR"
