@@ -17,7 +17,7 @@
 \*   tank-engine/src/ingest_journal.rs
 \*     gap_chunks              — GapSet
 \*     GapClaim::pending_chunks / chunks
-\*     Journal::claim_gap      — same range again keeps the first file (set union)
+\*     Journal::claim_gap      — an existing file is kept; a new file starts with enqueued empty
 \*     Journal::save_claim
 \*     Journal::release_claim  — refused while any chunk is not enqueued
 \*
@@ -38,12 +38,12 @@ VARIABLES
   expected,    \* StreamPos.expected (memory; dies on crash)
   written,     \* heights that raise the restart cursor: journaled, or finished into ClickHouse
   claims,      \* durable gap-<lo>-<hi>.json files, as <<lo, hi>>
-  saved,       \* chunks durable in some claim's enqueued list: <<lo, hi, clo, chi>>
+  saved,       \* enqueued pairs on the current files only: <<lo, hi, clo, chi>>
+  queued,      \* heights accepted into world_sequence_gaps; they survive release
   flightN,     \* block number of the in-flight delivery, else 0
-  flightLo,    \* expected at the moment a skip claim was saved, else 0
   flightStage  \* "none" | "gap_claimed" | "journaled" | "traced"
 
-vars == <<expected, written, claims, saved, flightN, flightLo, flightStage>>
+vars == <<expected, written, claims, saved, queued, flightN, flightStage>>
 
 \* stream_once sets start_block = tip.max(journal_max) + 1 (streamer.rs).
 \* tip is max(world_transactions.block_number). journal_max is the newest
@@ -68,8 +68,7 @@ GapSet(lo, hi) ==
 ClaimedHeights ==
   {h \in Heights : \E c \in claims : c[1] <= h /\ h <= c[2]}
 
-QueuedHeights ==
-  {h \in Heights : \E s \in saved : s[3] <= h /\ h <= s[4]}
+QueuedHeights == queued
 
 Covered(h) ==
   h \in written \/ h \in ClaimedHeights \/ h \in QueuedHeights
@@ -86,8 +85,8 @@ TypeOK ==
   /\ written \subseteq Heights
   /\ flightStage \in {"none", "gap_claimed", "journaled", "traced"}
   /\ flightN \in 0..MaxHeight
-  /\ flightLo \in 0..MaxHeight
-  /\ (flightStage = "none") => (flightN = 0 /\ flightLo = 0)
+  /\ (flightStage = "none") => flightN = 0
+  /\ queued \subseteq Heights
   /\ \A c \in claims : c \in (Heights \X Heights) /\ c[1] <= c[2]
   /\ \A s \in saved :
        /\ Len(s) = 4
@@ -99,8 +98,8 @@ Init ==
   /\ written = {}
   /\ claims = {}
   /\ saved = {}
+  /\ queued = {}
   /\ flightN = 0
-  /\ flightLo = 0
   /\ flightStage = "none"
 
 \* ---- streamer: one delivered block, crash points between awaits ----
@@ -112,9 +111,8 @@ StartExact ==
   /\ expected \in Heights
   /\ written' = written \union {expected}
   /\ flightN' = expected
-  /\ flightLo' = expected
   /\ flightStage' = "journaled"
-  /\ UNCHANGED <<expected, claims, saved>>
+  /\ UNCHANGED <<expected, claims, saved, queued>>
 
 \* number == expected, traces missing. Claim [n, n]; do not journal n.
 TraceExact ==
@@ -122,44 +120,43 @@ TraceExact ==
   /\ expected \in Heights
   /\ claims' = claims \union {<<expected, expected>>}
   /\ flightN' = expected
-  /\ flightLo' = expected
   /\ flightStage' = "traced"
-  /\ UNCHANGED <<expected, written, saved>>
+  /\ UNCHANGED <<expected, written, saved, queued>>
 
 \* number > expected. First durable step is persist_gap_claim [expected, number-1].
-\* The higher block is not journaled in this step.
+\* The higher block is not journaled in this step. A file that is not already
+\* present was created with enqueued empty (claim_gap). Pairs left in `saved`
+\* belong to files still in `claims`.
 SkipClaim(n) ==
   /\ flightStage = "none"
   /\ n \in Heights
   /\ n > expected
   /\ claims' = claims \union {<<expected, n - 1>>}
   /\ flightN' = n
-  /\ flightLo' = expected
   /\ flightStage' = "gap_claimed"
-  /\ UNCHANGED <<expected, written, saved>>
+  /\ UNCHANGED <<expected, written, saved, queued>>
 
 \* ingest_new_block journals the higher block after the gap file is durable.
 SkipJournal ==
   /\ flightStage = "gap_claimed"
   /\ written' = written \union {flightN}
   /\ flightStage' = "journaled"
-  /\ UNCHANGED <<expected, claims, saved, flightN, flightLo>>
+  /\ UNCHANGED <<expected, claims, saved, queued, flightN>>
 
 \* ingest_new_block on a missing-traces higher block claims [n, n] and does not journal it.
 SkipTrace ==
   /\ flightStage = "gap_claimed"
   /\ claims' = claims \union {<<flightN, flightN>>}
   /\ flightStage' = "traced"
-  /\ UNCHANGED <<expected, written, saved, flightN, flightLo>>
+  /\ UNCHANGED <<expected, written, saved, queued, flightN>>
 
 \* pos.expected = number + 1. Memory only.
 Advance ==
   /\ flightStage \in {"journaled", "traced"}
   /\ expected' = flightN + 1
   /\ flightN' = 0
-  /\ flightLo' = 0
   /\ flightStage' = "none"
-  /\ UNCHANGED <<written, claims, saved>>
+  /\ UNCHANGED <<written, claims, saved, queued>>
 
 \* Process death. stream_once recomputes the cursor as max(written)+1, the
 \* abstraction of max(transaction tip, unfinished journal)+1. Gap files,
@@ -168,9 +165,8 @@ Crash ==
   /\ flightStage /= "none" \/ expected /= RestartCursor
   /\ expected' = RestartCursor
   /\ flightN' = 0
-  /\ flightLo' = 0
   /\ flightStage' = "none"
-  /\ UNCHANGED <<written, claims, saved>>
+  /\ UNCHANGED <<written, claims, saved, queued>>
 
 \* ---- healer: process_gap_claims, concurrent with the streamer ----
 
@@ -180,18 +176,23 @@ Crash ==
 EnqueueChunk ==
   \E c \in claims :
     \E ch \in GapSet(c[1], c[2]) :
-      /\ <<c[1], c[2], ch[1], ch[2]>> \notin saved
-      /\ saved' = saved \union {<<c[1], c[2], ch[1], ch[2]>>}
-      /\ UNCHANGED <<expected, written, claims, flightN, flightLo, flightStage>>
+      LET pair == <<c[1], c[2], ch[1], ch[2]>>
+      IN /\ pair \notin saved
+         /\ saved' = saved \union {pair}
+         /\ queued' = queued \union {h \in Heights : ch[1] <= h /\ h <= ch[2]}
+         /\ UNCHANGED <<expected, written, claims, flightN, flightStage>>
 
 \* release_claim deletes the file only when pending_chunks is empty.
-\* Queued heights stay in `saved` (they live in world_sequence_gaps, not in the file).
+\* The file's enqueued list dies with it. A later claim_gap of the same range
+\* creates a new file, so those pairs are not in `saved` and must be enqueued
+\* again. Heights already accepted into the heal queue stay in `queued`.
 Release ==
   \E c \in claims :
     /\ \A ch \in GapSet(c[1], c[2]) :
          <<c[1], c[2], ch[1], ch[2]>> \in saved
     /\ claims' = claims \ {c}
-    /\ UNCHANGED <<expected, written, saved, flightN, flightLo, flightStage>>
+    /\ saved' = {s \in saved : s[1] /= c[1] \/ s[2] /= c[2]}
+    /\ UNCHANGED <<expected, written, queued, flightN, flightStage>>
 
 PendingChunk ==
   \E c \in claims :

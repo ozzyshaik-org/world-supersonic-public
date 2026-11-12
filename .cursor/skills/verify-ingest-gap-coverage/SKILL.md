@@ -52,15 +52,15 @@ From the repo root:
 bash formal/ingest-gap-coverage/check.sh
 ```
 
-Pinned tool: TLA+ **1.7.4** (stable; TLC reports version 2.19 of 08 August 2024), jar sha256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`. The script checks the hash. One worker. The bound `MaxHeight = 4`, `Chunk = 2` finishes in about half a minute.
+Pinned tool: TLA+ **1.7.4** (stable; TLC reports version 2.19 of 08 August 2024), jar sha256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`. The script checks the hash and refuses Java older than 11. One worker. The bound `MaxHeight = 4`, `Chunk = 2` finishes in about half a minute. CI runs the same script on Temurin 21.
 
 Passing means the last line of the TLC summary is that no error was found, and the process exits 0. Anything else is a failed check.
 
-When a run fails, read the TLC trace with the pstack `/statechart` skill. When the intended behavior changes, follow `/maintain-formal-verification-skill`.
+When a run fails, the script leaves `formal/ingest-gap-coverage/IngestGapCoverage_TTrace_1.tla` and its config in place. Read that trace with the pstack `/statechart` skill. A passing run deletes the trace. When the intended behavior changes, follow `/maintain-formal-verification-skill`.
 
 ## Model actions, in source order
 
-A crash may occur after each row. `Crash` only sets `expected` to one past the highest height in `written` and clears the in-flight delivery. It does not change `written`, `claims`, or `saved`.
+A crash may occur after each row. `Crash` only sets `expected` to one past the highest height in `written` and clears the in-flight delivery. It does not change `written`, `claims`, `saved`, or `queued`.
 
 Block above the cursor (`handle_block`, `number > pos.expected`):
 
@@ -76,8 +76,8 @@ Healer, concurrent with the streamer (`process_gap_claims`):
 
 | Action | Source | Durable update |
 | --- | --- | --- |
-| `EnqueueChunk` | `enqueue_gap` Ok, then `save_claim` | one `gap_chunks` pair recorded in `saved` |
-| `Release` | `release_claim` | delete the claim only when every `GapSet` chunk of it is in `saved` |
+| `EnqueueChunk` | `enqueue_gap` Ok, then `save_claim` | one `gap_chunks` pair appended to that file's `saved` list, and its heights added to `queued` |
+| `Release` | `release_claim` | delete the file, and its `saved` pairs, only when every `GapSet` chunk of it is in `saved`. `queued` stays |
 
 `GapSet` is the `gap_chunks` loop: `b = min(hi, lo + Chunk - 1)`, then the next start is `b + 1`. `Chunk` stands in for `MAX_GAP_CHUNK` (10000).
 
@@ -89,7 +89,7 @@ For `number > pos.expected`, keep three actions and leave `Crash` enabled betwee
 
 If `ingest_new_block` is now first, the first action adds `n` to `written` (traces present) or adds the claim `[n, n]` (traces missing) and does not add `[expected, n - 1]`. The claim of `[expected, n - 1]` is the second action. `Advance` stays disabled until that claim action has run. Delete the old skip actions so both orders are not enabled together.
 
-If `release_claim` no longer refuses a non-empty `pending_chunks`, delete the "every chunk is in `saved`" guard on `Release` and delete nothing else.
+If `release_claim` no longer refuses a non-empty `pending_chunks`, delete the "every chunk is in `saved`" guard on `Release` and delete nothing else. A new `claim_gap` file starts with `enqueued` empty: do not copy an older file's pairs into `saved`. Heights already in `queued` stay there.
 
 Do not add skipped heights to `written` to hide a trace. Do not drop `Crash`. Do not shrink `MaxHeight` or `Chunk`. A larger bound is allowed; a smaller one is a weaker check.
 
@@ -99,13 +99,13 @@ Do not add skipped heights to `written` to hide a trace. Do not drop `Crash`. Do
 | --- | --- |
 | `TypeOK` fails | Modeling error. A variable left the set the actions are supposed to keep. |
 | TLC reports a deadlock | Modeling error, unless the source can actually stop while a height below the cursor is uncovered. Fix the action that no longer has a successor. Do not turn deadlock checking off. |
-| `NoLostHeight` fails, and every step's update matches the table above for the current source | Product bug. The trace's height is below `expected` or below one past the max of `written`, and it is in none of `written`, `claims`, or `saved`. |
+| `NoLostHeight` fails, and every step's update matches the table above for the current source | Product bug. The trace's height is below `expected` or below one past the max of `written`, and it is in none of `written`, `claims`, or `queued`. |
 | A step journals a block the source only claims, or `Crash` changes `claims` or `written` | Modeling error. Fix the action, then rerun. |
 | `GapSet` is not the `gap_chunks` loop | Modeling error. The trace does not say anything about the Rust function until it matches. |
 
-Map the trace back to the code before calling it a bug: `expected` is `StreamPos.expected`. `written` is a height that counts toward the restart cursor: an unfinished stream journal entry, or a block `Journal::finish` has removed from the journal after its rows were inserted into `world_transactions`. `claims` is a `gap-<lo>-<hi>.json` file, `saved` is a chunk in that file's `enqueued` list (and, after release, the queue row that outlives the file), `Crash` is the process dying and `stream_once` computing `start_block`.
+Map the trace back to the code before calling it a bug: `expected` is `StreamPos.expected`. `written` is a height that counts toward the restart cursor: an unfinished stream journal entry, or a block `Journal::finish` has removed from the journal after its rows were inserted into `world_transactions`. `claims` is a `gap-<lo>-<hi>.json` file. `saved` is that file's `enqueued` list and is empty when `claim_gap` creates the file, including when the same range is claimed again after `release_claim`. `queued` is the heal-queue heights that outlive the file. `Crash` is the process dying and `stream_once` computing `start_block`.
 
-A real counterexample is short. Journaling block `n` before `persist_gap_claim` leaves a height in `[old expected, n - 1]` below one past the max of `written`, and in none of the three sets. TLC reports that at the journal step. `expected` can still be the old cursor in that state. A later `Crash` is the same hole, not a second bug.
+A real counterexample is short. Journaling block `n` before `persist_gap_claim` leaves a height in `[old expected, n - 1]` below one past the max of `written`, and in none of `written`, `claims`, or `queued`. TLC reports that at the journal step. `expected` can still be the old cursor in that state. A later `Crash` is the same hole, not a second bug.
 
 ## Bounds and assumptions
 
@@ -114,7 +114,7 @@ Checked: every interleaving of the actions above for heights `1..4` and chunks o
 Assumed, not re-checked here:
 
 - One writer process holds the journal flock. Two streamers are out of scope.
-- `claim_gap` on an existing file keeps the first claim.
+- `claim_gap` on an existing file keeps that file, including its `enqueued` list. A missing file is created with `enqueued` empty, so a range claimed again after `release_claim` starts with no `saved` pairs. Heights already accepted into `world_sequence_gaps` stay in `queued`, and the new file is not released until its own chunks are saved.
 - `enqueue_gap` returning Ok means the queue row is durable. A crash before Ok is "enqueue did not happen". A crash after Ok but before `save_claim` still has the row queued and the file pending, so the height stays covered; that instant is not a separate state.
 - The restart cursor is `max(world_transactions tip, unfinished Stream journal max) + 1` (`stream_once`, `start_block = tip.max(journal_max) + 1`). `journal_max` comes from `resume_stream_entries`, which loads Stream entries only. `Journal::finish` deletes a finished entry once every table is done and every send is fenced, and by then the block's transactions are in ClickHouse, so `tip` still includes the height. `written` is that set for blocks this streamer journals: the height is added when the journal entry is created and is not removed when `finish` deletes the file. `max(written)+1` therefore matches the real cursor for those blocks. The abstraction is sound because the cursor contribution moves from the journal file to the transaction tip and does not disappear. A `world_transactions` row written with no stream journal entry (the raw healer) is still not in the model.
 - An unfinished journaled height is covered because `resume_stream_entries` reloads it. A finished height is covered because its rows keep `tip` up. This check does not show that every derived table of that block landed.
