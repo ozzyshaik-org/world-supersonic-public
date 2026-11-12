@@ -125,6 +125,14 @@ $VERIFY_RUN_DIR/evidence/investigation.png
 
 `investigation.json` records each action, the DOM before the journey, the DOM after it, the assertion results, and the request URLs. Screenshots are the viewport after the journey (the response panel, scrolled into view). Do not commit this directory. Do not describe it as a live chain, Arc, or Circle Gateway run.
 
+A planted bug confirms the driver fails when the page is wrong. The check used a throwaway copy of `website/src/investigation.js`: finding B's visible kind was changed from `SANDWICH CANDIDATE` to `SANDWICH CANDIDATE BROKEN`, the file was swapped into place only for that run, and the original bytes were restored afterward. Nothing from that copy was committed. With the site launched from that broken file:
+
+```bash
+node .cursor/skills/verify-website/scripts/drive-investigation.mjs
+```
+
+Exit code: `1`. Failing assertion: `sandwich filter keeps B and D and moves the lead to B`. The filter still listed B and D and the title was still Synthetic transaction B; the kind text no longer matched. The records on that run stayed synthetic preview copy, not a live chain, Arc, or Circle Gateway result.
+
 ## Cleanup
 
 ```bash
