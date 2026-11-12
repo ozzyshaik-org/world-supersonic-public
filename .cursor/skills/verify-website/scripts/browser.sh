@@ -20,9 +20,9 @@ if [[ -f "$RUN_DIR/chrome.pid" ]] && kill -0 "$(cat "$RUN_DIR/chrome.pid")" 2>/d
   exit 1
 fi
 
-# Use the distro Chrome launcher, which execs the ELF browser. Do not use
-# /usr/local/bin/google-chrome when that path is a VM wrapper: it injects
-# --no-sandbox, a shared profile, and --remote-debugging-port=9399.
+# Use the distro Chrome launcher, which execs the ELF browser. A shell wrapper
+# that injects --no-sandbox, a shared profile, or its own debug port is rejected
+# by the cmdline check below.
 if [[ -x /usr/bin/google-chrome-stable ]]; then
   CHROME=/usr/bin/google-chrome-stable
 elif [[ -x /opt/google/chrome/chrome ]]; then
@@ -37,7 +37,44 @@ rm -rf "$PROFILE"
 mkdir -p "$PROFILE"
 
 # Chrome keeps its sandbox. Background update checks are disabled so doctor
-# sees the page's own requests.
+# sees the page's own requests. Node's WebSocket client connects without
+# --remote-allow-origins; that wildcard is not set.
+chrome_pid=""
+browser_ok=0
+stop_chrome() {
+  if [[ -z "${chrome_pid:-}" ]]; then
+    return 0
+  fi
+  local members
+  members="$(ps -o pid= -s "$chrome_pid" 2>/dev/null || true)"
+  kill -- "-$chrome_pid" 2>/dev/null || true
+  if [[ -n "$members" ]]; then
+    # shellcheck disable=SC2086
+    kill $members 2>/dev/null || true
+  fi
+  local _i
+  for _i in 1 2 3 4 5; do
+    if ! kill -0 "$chrome_pid" 2>/dev/null && [[ -z "$(ps -o pid= -s "$chrome_pid" 2>/dev/null || true)" ]]; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  kill -9 -- "-$chrome_pid" 2>/dev/null || true
+  members="$(ps -o pid= -s "$chrome_pid" 2>/dev/null || true)"
+  if [[ -n "$members" ]]; then
+    # shellcheck disable=SC2086
+    kill -9 $members 2>/dev/null || true
+  fi
+}
+on_exit() {
+  local status=$?
+  if [[ "$browser_ok" != 1 ]]; then
+    stop_chrome || true
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+
 chrome_pid="$(python3 "$SCRIPT_DIR/lib/spawn-session.py" \
   "$RUN_DIR/chrome.log" \
   "$RUN_DIR" \
@@ -53,7 +90,6 @@ chrome_pid="$(python3 "$SCRIPT_DIR/lib/spawn-session.py" \
   --user-data-dir="$PROFILE" \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=0 \
-  --remote-allow-origins=* \
   about:blank)"
 echo "$chrome_pid" >"$RUN_DIR/chrome.pid"
 
@@ -87,10 +123,15 @@ for _ in $(seq 1 20); do
   fi
   sleep 0.1
 done
-if grep -qx -- '--no-sandbox' "$RUN_DIR/chrome.cmdline" || grep -qx -- '--remote-debugging-port=9399' "$RUN_DIR/chrome.cmdline"; then
-  echo "chrome cmdline is the VM wrapper, not the sandboxed browser. See $RUN_DIR/chrome.cmdline" >&2
-  kill -- "-$chrome_pid" 2>/dev/null || kill "$chrome_pid" 2>/dev/null || true
+if grep -qx -- '--no-sandbox' "$RUN_DIR/chrome.cmdline"; then
+  echo "chrome was started with the sandbox disabled. See $RUN_DIR/chrome.cmdline" >&2
+  exit 1
+fi
+debug_flags="$(grep -F -- '--remote-debugging-port=' "$RUN_DIR/chrome.cmdline" || true)"
+if [[ "$(printf '%s\n' "$debug_flags" | grep -c .)" -ne 1 || "$debug_flags" != "--remote-debugging-port=0" ]]; then
+  echo "chrome debug port flag is not the loopback port this script chose. See $RUN_DIR/chrome.cmdline" >&2
   exit 1
 fi
 printf "CHROME_DEBUG_PORT='%s'\nCHROME_PID='%s'\n" "$debug_port" "$chrome_pid" >>"$RUN_DIR/session.env"
+browser_ok=1
 echo "chrome ready pid ${chrome_pid} devtools 127.0.0.1:${debug_port}" >&2
