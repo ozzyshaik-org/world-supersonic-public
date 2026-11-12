@@ -94,3 +94,24 @@ jobs:
           name: verify-website-evidence
           path: verify-website-evidence
           if-no-files-found: warn
+
+  ingest-gap-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Check ingest gap coverage
+        run: bash formal/ingest-gap-coverage/check.sh
+      - name: Upload TLC counterexample trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ingest-gap-coverage-ttrace
+          path: |
+            formal/ingest-gap-coverage/IngestGapCoverage_TTrace_*
+            formal/ingest-gap-coverage/SpecTE.tla
+            formal/ingest-gap-coverage/SpecTE.cfg
+          if-no-files-found: warn
