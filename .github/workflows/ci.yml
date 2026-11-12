@@ -43,6 +43,58 @@ jobs:
       - run: npm run build
         working-directory: website
 
+  verify-website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install Google Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wget ca-certificates
+          wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y /tmp/chrome.deb
+          google-chrome-stable --version
+      - name: Install website dependencies
+        run: npm ci
+        working-directory: website
+      - name: Launch, doctor, drive, and clean up
+        run: |
+          set -euo pipefail
+          unset VERIFY_RUN_DIR
+          RUN_DIR="$(.cursor/skills/verify-website/scripts/launch.sh)"
+          export VERIFY_RUN_DIR="$RUN_DIR"
+          echo "VERIFY_RUN_DIR=$RUN_DIR" >> "$GITHUB_ENV"
+          .cursor/skills/verify-website/scripts/browser.sh
+          node .cursor/skills/verify-website/scripts/doctor.mjs
+          node .cursor/skills/verify-website/scripts/drive-investigation.mjs
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True, d' "$VERIFY_RUN_DIR/evidence/doctor.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True, d' "$VERIFY_RUN_DIR/evidence/investigation.json"
+          .cursor/skills/verify-website/scripts/cleanup.sh
+          test -s "$VERIFY_RUN_DIR/evidence/doctor.json"
+          test -s "$VERIFY_RUN_DIR/evidence/investigation.json"
+          test -s "$VERIFY_RUN_DIR/evidence/investigation.png"
+      - name: Collect evidence
+        if: always()
+        run: |
+          mkdir -p verify-website-evidence
+          shopt -s nullglob
+          for dir in /tmp/supersonic-website-verify/*; do
+            cp -a "$dir/evidence/." verify-website-evidence/ || true
+            cp -a "$dir/vite.log" "$dir/chrome.log" "$dir/chrome.cmdline" verify-website-evidence/ || true
+          done
+          ls -la verify-website-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verify-website-evidence
+          path: verify-website-evidence
+          if-no-files-found: warn
+
   ingest-gap-coverage:
     runs-on: ubuntu-latest
     steps:
