@@ -4,7 +4,7 @@
 // This script does not import those modules.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { click, evaluate, foreignHosts, openPage, screenshot, waitFor } from './lib/cdp.mjs';
+import { click, evaluate, foreignHosts, openPage, pressKey, screenshot, waitFor } from './lib/cdp.mjs';
 import { loadSession } from './lib/session.mjs';
 
 const session = loadSession();
@@ -97,17 +97,13 @@ try {
     step: afterSelect.step
   } });
 
-  const scrub = await evaluate(page.client, `(() => {
-    const el = document.getElementById('trace-scrubber');
-    if (!el) return { ok: false };
-    el.focus();
-    el.value = '3';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    return { ok: true, value: el.value };
-  })()`);
-  if (!scrub?.ok) throw new Error('trace scrubber is missing');
+  await click(page.client, '#trace-scrubber');
+  await pressKey(page.client, 'Home');
+  await pressKey(page.client, 'ArrowRight');
+  await pressKey(page.client, 'ArrowRight');
+  await pressKey(page.client, 'ArrowRight');
   const afterScrub = await evaluate(page.client, snapshotExpression);
-  actions.push({ action: 'set #trace-scrubber to 3 and dispatch input', result: {
+  actions.push({ action: 'click #trace-scrubber, Home, ArrowRight x3', result: {
     step: afterScrub.step,
     explanation: afterScrub.explanation
   } });

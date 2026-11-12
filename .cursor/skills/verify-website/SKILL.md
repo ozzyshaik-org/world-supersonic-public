@@ -79,7 +79,7 @@ It opens `BASE_URL/#product` at 1280×1400 and performs this journey:
 1. Read the initial lead. Expect filter `all`, findings `A B C D`, title `Synthetic transaction A`, transaction `SYNTHETIC TX A`, step `1 / 6`.
 2. Click `[data-filter="sandwich"]`. Expect findings `B` and `D`, and the lead to move to `Synthetic transaction B` / `SYNTHETIC TX B` / `SAMPLE BLOCK 002` / `SANDWICH CANDIDATE`. The page selects the first remaining row when the current row is filtered out.
 3. Click `[data-finding="D"]`. Expect title `Synthetic transaction D`, transaction `SYNTHETIC TX D`, block `SAMPLE BLOCK 004`, step `1 / 6`, and the explanation `The synthetic lead begins with an entry call.`
-4. Set `#trace-scrubber` to `3` and dispatch `input` (the event the scrubber listens for). Expect step `4 / 6` and the explanation `A pool interaction supplies the next execution context.`
+4. Click `#trace-scrubber`, press Home, then press ArrowRight three times. Those are real key events. Expect step `4 / 6` and the explanation `A pool interaction supplies the next execution context.`
 5. Click `#trace-tab-response`. Expect `#trace-response` visible, `#trace-graph` hidden, and the rendered JSON to be the one-item derived array and the SGIP meta below. Those strings are the oracle; the script does not import `website/src/investigation.js`.
 
 Derived array for D:

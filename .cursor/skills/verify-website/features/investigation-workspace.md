@@ -29,7 +29,7 @@ The script opens `BASE_URL/#product` at 1280×1400, which is wide enough for the
 1. Reads the initial lead and expects findings `A`, `B`, `C`, and `D`.
 2. Clicks `[data-filter="sandwich"]`. The list becomes `B` and `D`. Because A is not a sandwich row, the page selects B: title `Synthetic transaction B`, transaction `SYNTHETIC TX B`, block `SAMPLE BLOCK 002`, kind `SANDWICH CANDIDATE`.
 3. Clicks `[data-finding="D"]`. Title `Synthetic transaction D`, transaction `SYNTHETIC TX D`, block `SAMPLE BLOCK 004`, step resets to `1 / 6`, explanation `The synthetic lead begins with an entry call.`
-4. Sets `#trace-scrubber` to `3` and dispatches `input`. Step `4 / 6`, explanation `A pool interaction supplies the next execution context.`
+4. Clicks `#trace-scrubber`, presses Home, then presses ArrowRight three times. Step `4 / 6`, explanation `A pool interaction supplies the next execution context.`
 5. Clicks `#trace-tab-response`. The graph panel is hidden and `#derived-response-json` parses as:
 
 ```json

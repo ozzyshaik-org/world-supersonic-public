@@ -155,17 +155,58 @@ export async function waitFor(client, expression, label, timeoutMs = 20000) {
   throw new Error(`timed out waiting for ${label}; last=${JSON.stringify(last)}`);
 }
 
+const KEYS = {
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, nativeVirtualKeyCode: 39 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 },
+  Home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36, nativeVirtualKeyCode: 36 }
+};
+
+async function settle(client) {
+  await evaluate(client, `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+}
+
 export async function click(client, selector) {
-  const result = await evaluate(client, `(() => {
+  const found = await evaluate(client, `(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
-    if (!el) return { ok: false };
+    if (!el) return { ok: false, reason: 'missing' };
     el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    el.click();
     return { ok: true };
   })()`);
-  if (!result?.ok) throw new Error(`no element matches ${selector}`);
-  await evaluate(client, `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-  return result;
+  if (!found?.ok) throw new Error(`no element matches ${selector}`);
+  await settle(client);
+  const point = await evaluate(client, `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return { ok: false, reason: 'missing' };
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return { ok: false, reason: 'empty box' };
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    const inside = Boolean(hit) && (hit === el || el.contains(hit));
+    return {
+      ok: inside,
+      x,
+      y,
+      reason: inside ? 'hit' : 'covered',
+      hit: hit ? hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '') : null
+    };
+  })()`);
+  if (!point?.ok) {
+    throw new Error(`hit-test failed for ${selector}: ${point?.reason || 'no box'} at ${point?.hit || 'nothing'}`);
+  }
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' });
+  await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+  await settle(client);
+  return { ok: true, x: point.x, y: point.y };
+}
+
+export async function pressKey(client, name) {
+  const spec = KEYS[name];
+  if (!spec) throw new Error(`unsupported key ${name}`);
+  await client.send('Input.dispatchKeyEvent', { type: 'keyDown', ...spec });
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...spec });
+  await settle(client);
 }
 
 export async function screenshot(client, file) {
