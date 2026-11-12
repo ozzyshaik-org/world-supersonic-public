@@ -13,7 +13,7 @@
 \*     persist_gap_claim       — claim_gap retried until the file is durable
 \*     ingest_new_block        — missing-traces claim, or the stream journal entry
 \*     process_gap_claims      — enqueue one chunk, save the claim, release when none pending
-\*     stream_once             — after a crash the cursor is max(stream journal)+1
+\*     stream_once             — restart cursor is max(world_transactions tip, unfinished stream journal) + 1
 \*   tank-engine/src/ingest_journal.rs
 \*     gap_chunks              — GapSet
 \*     GapClaim::pending_chunks / chunks
@@ -36,7 +36,7 @@ Heights == 1..MaxHeight
 
 VARIABLES
   expected,    \* StreamPos.expected (memory; dies on crash)
-  written,     \* heights whose stream journal entry exists
+  written,     \* heights that raise the restart cursor: journaled, or finished into ClickHouse
   claims,      \* durable gap-<lo>-<hi>.json files, as <<lo, hi>>
   saved,       \* chunks durable in some claim's enqueued list: <<lo, hi, clo, chi>>
   flightN,     \* block number of the in-flight delivery, else 0
@@ -45,8 +45,13 @@ VARIABLES
 
 vars == <<expected, written, claims, saved, flightN, flightLo, flightStage>>
 
-\* stream_once: start_block = tip.max(journal_max)+1. This model has no
-\* transaction tip ahead of the stream journal (see the skill's assumptions).
+\* stream_once sets start_block = tip.max(journal_max) + 1 (streamer.rs).
+\* tip is max(world_transactions.block_number). journal_max is the newest
+\* unfinished Stream entry; Journal::finish deletes that entry only once its
+\* rows are stored. `written` keeps the height across that handoff, so
+\* max(written)+1 matches the restart cursor for blocks this streamer journals.
+\* A transaction tip raised by another writer, with no stream journal entry,
+\* is not in `written`.
 Tip == IF written = {} THEN 0 ELSE CHOOSE h \in written : \A o \in written : o <= h
 
 RestartCursor == Tip + 1
@@ -156,8 +161,9 @@ Advance ==
   /\ flightStage' = "none"
   /\ UNCHANGED <<written, claims, saved>>
 
-\* Process death. stream_once recomputes the cursor from the stream journal.
-\* Gap files, enqueued chunks and journal entries stay. In-flight memory does not.
+\* Process death. stream_once recomputes the cursor as max(written)+1, the
+\* abstraction of max(transaction tip, unfinished journal)+1. Gap files,
+\* enqueued chunks and cursor heights stay. In-flight memory does not.
 Crash ==
   /\ flightStage /= "none" \/ expected /= RestartCursor
   /\ expected' = RestartCursor
