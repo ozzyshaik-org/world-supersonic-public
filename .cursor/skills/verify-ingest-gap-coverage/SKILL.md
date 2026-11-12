@@ -52,7 +52,7 @@ From the repo root:
 bash formal/ingest-gap-coverage/check.sh
 ```
 
-Pinned tool: TLA+ **1.8.0** (TLC build `2026.11.06.222357`), jar sha256 `e1f11b75c4b5bc4478ba0ac5cb6ae28e40a01b0016bc33e0aa97da22dfdbcd7f`. The script checks the hash. One worker. The bound `MaxHeight = 4`, `Chunk = 2` finishes in about half a minute.
+Pinned tool: TLA+ **1.7.4** (stable; TLC reports version 2.19 of 08 August 2024), jar sha256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`. The script checks the hash. One worker. The bound `MaxHeight = 4`, `Chunk = 2` finishes in about half a minute.
 
 Passing means the last line of the TLC summary is that no error was found, and the process exits 0. Anything else is a failed check.
 
