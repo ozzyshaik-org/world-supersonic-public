@@ -7,18 +7,18 @@ import { evaluate, foreignHosts, openPage, screenshot, waitFor } from './lib/cdp
 import { loadSession } from './lib/session.mjs';
 
 const session = loadSession();
-const page = await openPage({
-  debugPort: session.CHROME_DEBUG_PORT,
-  url: `${session.BASE_URL}/`,
-  width: 1280,
-  height: 900
-});
-
 const evidencePath = join(session.RUN_DIR, 'evidence', 'doctor.json');
 const shotPath = join(session.RUN_DIR, 'evidence', 'doctor.png');
 let report;
+let page;
 
 try {
+  page = await openPage({
+    debugPort: session.CHROME_DEBUG_PORT,
+    url: `${session.BASE_URL}/`,
+    width: 1280,
+    height: 900
+  });
   await waitFor(
     page.client,
     `document.readyState === 'complete' && document.querySelector('#finding-list [data-finding="A"]') !== null && document.getElementById('trace-title')?.textContent === 'Synthetic transaction A'`,
@@ -82,13 +82,13 @@ try {
     surface: 'supersonic-product-website',
     baseUrl: session.BASE_URL,
     error: error instanceof Error ? error.message : String(error),
-    requests: page.requests.map((request) => request.url),
-    consoleMessages: page.consoleMessages,
-    exceptions: page.exceptions,
+    requests: page ? page.requests.map((request) => request.url) : [],
+    consoleMessages: page ? page.consoleMessages : [],
+    exceptions: page ? page.exceptions : [],
     boundary: 'Synthetic product preview served by local Vite. Not a live chain, Arc, Circle Gateway, World ID, or SGIP query.'
   };
 } finally {
-  await page.close();
+  if (page) await page.close();
 }
 
 writeFileSync(evidencePath, `${JSON.stringify(report, null, 2)}\n`);

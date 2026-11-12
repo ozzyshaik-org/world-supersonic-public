@@ -14,7 +14,7 @@ The boundary under SGIP includes `the decompiler that produces them is not part 
 
 ## How to get to it (user POV)
 
-Use **Architecture** in the header or open `#architecture`. The heading is `One path from committed block to evidence.` The first step, Reth ExEx, is selected on load. The detail panel is `#stage-detail`.
+Use **Architecture** in the header or open `#architecture`. The heading's textContent is `One path from committedblock to evidence.` The markup breaks the line with `<br>` and has no space after `committed`. The first step, Reth ExEx, is selected on load. The detail panel is `#stage-detail`.
 
 Under the pipeline, the page shows dated figures (about 17.6B call traces, 720M transactions, 30B rows) introduced as `DATED OPERATOR MEASUREMENT` and `Self-reported, read-only production measurements from 24 October 2026`. They are not live counters.
 

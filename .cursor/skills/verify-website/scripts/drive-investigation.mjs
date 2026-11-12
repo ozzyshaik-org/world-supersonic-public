@@ -8,15 +8,9 @@ import { click, evaluate, foreignHosts, openPage, pressKey, screenshot, waitFor 
 import { loadSession } from './lib/session.mjs';
 
 const session = loadSession();
-const page = await openPage({
-  debugPort: session.CHROME_DEBUG_PORT,
-  url: `${session.BASE_URL}/#product`,
-  width: 1280,
-  height: 1400
-});
-
 const evidencePath = join(session.RUN_DIR, 'evidence', 'investigation.json');
 const shotPath = join(session.RUN_DIR, 'evidence', 'investigation.png');
+let page;
 
 const snapshotExpression = `(() => {
   const derivedText = document.getElementById('derived-response-json')?.textContent || '';
@@ -68,6 +62,12 @@ const expectedSgip = {
 
 let report;
 try {
+  page = await openPage({
+    debugPort: session.CHROME_DEBUG_PORT,
+    url: `${session.BASE_URL}/#product`,
+    width: 1280,
+    height: 1400
+  });
   await waitFor(
     page.client,
     `document.getElementById('trace-title')?.textContent === 'Synthetic transaction A' && document.querySelector('#finding-list [data-finding="D"]') !== null`,
@@ -152,21 +152,23 @@ try {
     boundary: 'Synthetic product preview. Identifiers such as SYNTHETIC TX D are page copy, not World Chain transactions, Arc payments, or Circle Gateway transfers.'
   };
 } catch (error) {
-  try { await screenshot(page.client, shotPath); } catch { /* page may already be gone */ }
+  if (page) {
+    try { await screenshot(page.client, shotPath); } catch { /* page may already be gone */ }
+  }
   report = {
     ok: false,
     surface: 'supersonic-product-website',
     feature: 'investigation-workspace',
     baseUrl: session.BASE_URL,
     error: error instanceof Error ? error.message : String(error),
-    requests: page.requests.map((request) => request.url),
-    consoleMessages: page.consoleMessages,
-    exceptions: page.exceptions,
+    requests: page ? page.requests.map((request) => request.url) : [],
+    consoleMessages: page ? page.consoleMessages : [],
+    exceptions: page ? page.exceptions : [],
     screenshot: shotPath,
     boundary: 'Synthetic product preview. Not live chain, Arc, or Circle Gateway evidence.'
   };
 } finally {
-  await page.close();
+  if (page) await page.close();
 }
 
 writeFileSync(evidencePath, `${JSON.stringify(report, null, 2)}\n`);

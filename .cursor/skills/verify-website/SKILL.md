@@ -42,7 +42,7 @@ Unset `VERIFY_RUN_DIR` before `launch.sh` when the previous run should stay unto
 
 Stdout is only the run directory. The Vite log is `$VERIFY_RUN_DIR/vite.log`. `$VERIFY_RUN_DIR/session.env` records `PORT` and `BASE_URL` as `http://127.0.0.1:` plus that port. `$VERIFY_RUN_DIR/evidence/launch.json` and `launch-index.html` record the HTTP readiness check.
 
-`browser.sh` starts one headless Chrome and appends `CHROME_DEBUG_PORT` to `session.env`. It uses `/usr/bin/google-chrome-stable` (or `/opt/google/chrome/google-chrome`) and refuses a shell wrapper. On some agent VMs `/usr/local/bin/google-chrome` is a wrapper that adds `--no-sandbox`, a shared profile, and `--remote-debugging-port=9399`. This skill does not use that wrapper. The browser keeps its sandbox, uses a fresh `--user-data-dir` inside the run directory, and listens for DevTools on `127.0.0.1` only. `browser.sh` refuses a non-loopback debug port and a cmdline that contains `--no-sandbox` or `--remote-debugging-port=9399`. The Chrome log is `$VERIFY_RUN_DIR/chrome.log`. The cmdline is `$VERIFY_RUN_DIR/chrome.cmdline`.
+`browser.sh` starts one headless Chrome and appends `CHROME_DEBUG_PORT` to `session.env`. It uses `/usr/bin/google-chrome-stable` when that binary exists, and otherwise `/opt/google/chrome/chrome`. Call that launcher rather than a shell wrapper that injects `--no-sandbox`, a shared profile, or its own debug port. The browser keeps its sandbox, uses a fresh `--user-data-dir` inside the run directory, and listens for DevTools on `127.0.0.1` only. `browser.sh` refuses a non-loopback debug port, a cmdline that contains `--no-sandbox`, and a debug-port flag other than `--remote-debugging-port=0`. The Chrome log is `$VERIFY_RUN_DIR/chrome.log`. The cmdline is `$VERIFY_RUN_DIR/chrome.cmdline`.
 
 ## Doctor
 
@@ -142,9 +142,9 @@ test -s "$VERIFY_RUN_DIR/evidence/investigation.png"
 test -s "$VERIFY_RUN_DIR/evidence/doctor.json"
 ```
 
-`cleanup.sh` signals the session ids recorded in `vite.pid` and `chrome.pid` (the leaders started by `scripts/lib/spawn-session.py`). It does not search by process name. It deletes `$VERIFY_RUN_DIR/chrome-profile` and leaves `$VERIFY_RUN_DIR/evidence/` in place. Run it after every failed attempt as well, so the next launch is not sharing a port or a profile. `launch.sh` refuses a run directory that already exists; start a new one.
+`cleanup.sh` reads the session leaders from `vite.pid` and `chrome.pid` (started by `scripts/lib/spawn-session.py`), signals those sessions, and deletes the pid files. It does not search by process name. It also deletes `$VERIFY_RUN_DIR/chrome-profile` and leaves `$VERIFY_RUN_DIR/evidence/` in place. Run it after every failed attempt as well, so the next launch is not sharing a port or a profile. `launch.sh` refuses a run directory that already exists; start a new one.
 
-After cleanup, `kill -0` on the recorded pids must fail, and the evidence files above must still be non-empty.
+Copy the pid numbers out of those files before cleanup. After cleanup the pid files are gone, `kill -0` on the copied pids must fail, and the evidence files above must still be non-empty.
 
 ## Helpers
 
